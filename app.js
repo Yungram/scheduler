@@ -207,10 +207,12 @@ function persist(path,data){
   const ref=fb.F.doc(fb.db,`users/${uid}/${path}`);
   (data===null?fb.F.deleteDoc(ref):fb.F.setDoc(ref,data)).catch(e=>{mode="error";setStatus(e&&e.code)});
 }
+let errCode=null;
 function setStatus(code){
+  if(code!==undefined)errCode=code;
   const el=document.getElementById("status");
   const offline=typeof navigator!=="undefined"&&navigator.onLine===false;
-  const txt={connecting:"Connecting",signedout:"Signed out",sync:offline?"Offline, will sync":"Synced",local:"Saved on this device only",error:code==="permission-denied"?"No access: check the database rules":"Not saving, retrying"}[mode];
+  const txt={connecting:"Connecting",signedout:"Signed out",sync:offline?"Offline, will sync":"Synced",local:"Saved on this device only",error:errCode==="permission-denied"?"No access: check the database rules":errCode==="load"?"Can't reach Firebase: check your connection and reload":"Not saving, retrying"}[mode];
   el.className="status "+(mode==="sync"&&!offline?"ok":mode==="connecting"||mode==="signedout"?"":"warn");
   el.lastElementChild.textContent=txt;
   document.getElementById("signout").hidden=!(fb&&uid);
@@ -249,7 +251,9 @@ async function init(){
       uid=user.uid;mode="sync";setStatus();render();subscribe();
     });
   }catch(e){
-    mode="local";loadLocal();setStatus();render();
+    // Configured, but Firebase didn't load (offline on first visit, or a blocker). Don't fall
+    // back to saving on this device only, or the devices would drift apart.
+    mode="error";setStatus("load");render();
   }
 }
 window.addEventListener("online",()=>setStatus());
@@ -472,4 +476,4 @@ const h=(location.hash||"").slice(1);if(["today","week","chores","history"].incl
 let lastDay=iso(new Date());
 setInterval(()=>{const d=iso(new Date());if(d!==lastDay){lastDay=d;fillWhen()}if(!document.getElementById("view").contains(document.activeElement))render()},60000);
 fillWhen();setStatus();render();init();
-if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});

@@ -1,11 +1,15 @@
 // Offline support: try the network first so updates show up right away,
 // and fall back to the last cached copy when there is no connection.
-const CACHE = "scheduler-v1";
+const CACHE = "scheduler-v2";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "firebase-config.js", "manifest.webmanifest", "icon.svg", "icon-180.png", "icon-192.png", "icon-512.png"];
 const CACHEABLE = [self.location.origin, "https://www.gstatic.com", "https://fonts.googleapis.com", "https://fonts.gstatic.com"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener("activate", (e) => {
@@ -22,8 +26,11 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   // Firestore and sign-in traffic is handled by the Firebase SDK itself.
   if (!CACHEABLE.includes(url.origin)) return;
+  // GitHub Pages tells browsers to keep files for 10 minutes. Revalidate the site's own
+  // files every time so a push shows up on the next load, not 10 minutes later.
+  const own = url.origin === self.location.origin;
   e.respondWith(
-    fetch(req)
+    (own ? fetch(req.url, { cache: "no-cache", credentials: "same-origin" }) : fetch(req))
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
