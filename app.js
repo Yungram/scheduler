@@ -163,6 +163,8 @@ const tickDay=c=>iso(dayStart(new Date(c)));
 
 // Every-other-week chores run on ISO weeks whose parity matches.
 const onWeek=(w,d)=>!(w.every>1)||isoWeekNo(d)%2===(w.parity||0);
+// A week marked off (a holiday): nothing in it counts as done or missed.
+const offWeek=d=>!!docOf("weeks",iso(monday(d))).off;
 const liteOn=ds=>!!(docOf("weeks",iso(monday(parse(ds)))).lite||{})[ds];
 // What the plan puts on one date, before moves and skips. Catch-up Saturdays (29th–31st) list
 // the month's unfinished rotation items.
@@ -189,11 +191,12 @@ function baseItems(date){
 // One date's own items, marked as skipped or moved away. Counts and history use this, so a
 // moved item counts once, on its own day.
 function ownItems(date){
-  const ds=iso(date),lite=liteOn(ds);
+  const ds=iso(date),lite=liteOn(ds),off=offWeek(date);
   // On a minimum day only the gym and the daily item stay; the rest is set aside, like a skip.
   const aside=it=>lite&&it.kind!=="gym"&&it.group!=="daily";
   return baseItems(date).map(it=>{
     const o={...it,od:ds};
+    if(off){o.skipped=true;o.off=true;return o}
     if(it.extra){if(aside(it)){o.skipped=true;o.lite=true}return o}
     const mv=moveOf(it);
     if(skipOf(it))o.skipped=true;else if(mv&&mv!==ds)o.movedTo=mv;else if(aside(it)){o.skipped=true;o.lite=true}
@@ -203,6 +206,7 @@ function ownItems(date){
 // Everything to show on a date: its own items plus anything moved onto it from elsewhere in the week.
 function itemsFor(date){
   const ds=iso(date),out=ownItems(date),W=monday(date),dw=dowOf(date);
+  if(offWeek(date))return out;
   for(let i=0;i<7;i++){
     const d=addDays(W,i),dd=iso(d);if(dd===ds)continue;
     baseItems(d).forEach(it=>{
@@ -245,7 +249,7 @@ function streak(gr,today){
     let d=today;
     while(d>=S){
       const it={store:"weeks",doc:iso(monday(d)),key:`daily:${iso(d)}`};
-      if(!skipOf(it)){if(checkedAt(it.store,it.doc,it.key))n++;else if(iso(d)!==ts)break}
+      if(!skipOf(it)&&!offWeek(d)){if(checkedAt(it.store,it.doc,it.key))n++;else if(iso(d)!==ts)break}
       d=addDays(d,-1);
     }
     return {n,unit:n===1?"day":"days"};
@@ -260,11 +264,11 @@ function streak(gr,today){
 }
 // Over the last 8 finished weeks: how often each repeating item was done, skipped or missed.
 // Skips count here (not in streaks): skipping something a lot means the plan doesn't fit.
-function slipping(today){
+function slipping(today,weeks=4){
   const S=startWeek(),cur=monday(today),res=[];
   groups().forEach(gr=>{
     let s=0,d=0,sk=0;
-    for(let k=1;k<=8;k++){const W=addDays(cur,-7*k);if(W<S)break;occurrences(W,gr.g).forEach(([,it])=>{s++;if(it.skipped)sk++;else if(isDone(it))d++})}
+    for(let k=1;k<=weeks;k++){const W=addDays(cur,-7*k);if(W<S)break;occurrences(W,gr.g).forEach(([,it])=>{if(it.off)return;s++;if(it.skipped)sk++;else if(isDone(it))d++})}
     if(s>=2&&d/s<.5)res.push({...gr,done:d,skipped:sk,missed:s-d-sk,of:s});
   });
   return res.sort((a,b)=>a.done/a.of-b.done/b.of||b.of-a.of).slice(0,6);
@@ -353,6 +357,7 @@ function setPlace(it,mv,sk){
     return d;
   });
 }
+function setOff(wk,on){patchDoc("weeks",wk,d=>{if(on)d.off=new Date().toISOString();else delete d.off;return d})}
 function setLite(ds,on){patchDoc("weeks",iso(monday(parse(ds))),d=>{d.lite=d.lite||{};if(on)d.lite[ds]=new Date().toISOString();else delete d.lite[ds];return d})}
 // Runs a change to one document and offers Undo, which puts the whole document back.
 function withUndo(store,doc,fn,msg){
@@ -402,7 +407,7 @@ function schedRow(it,o={}){
   if(it.skipped||it.movedTo){
     const c=checkedAt(it.store,it.doc,it.key);
     const made=!it.skipped&&c;
-    const st=it.lite?"Set aside: minimum day":it.skipped?"Skipped this time":made?`${tickDay(c)>it.od?"Made up":"Done"} ${dname(tickDay(c),it.od,true)}`:`Moved to ${dname(it.movedTo,it.od,true)}`;
+    const st=it.off?"Week off":it.lite?"Set aside: minimum day":it.skipped?"Skipped this time":made?`${tickDay(c)>it.od?"Made up":"Done"} ${dname(tickDay(c),it.od,true)}`:`Moved to ${dname(it.movedTo,it.od,true)}`;
     return `<div class="todo-row"><div class="item off${made?" made":""}"><span class="st">${it.skipped?ICON.skip:made?ICON.check:ICON.move}</span><span class="txt">${o.dot?`<i class="kd ${it.kind}"></i>`:""}${esc(it.text)}<span class="sub">${st}</span></span></div>${btn}</div>`;
   }
   return `<div class="todo-row">${itemRow(it,o)}${btn}</div>`;
@@ -465,7 +470,7 @@ function catchAction(b){
 }
 function renderToday(){
   const clock=new Date(),late=clock.getHours()<5,now=late?addDays(clock,-1):clock;
-  const ds=iso(now),dw=dowOf(now),wk=iso(monday(now)),lite=liteOn(ds),every=itemsFor(now),items=every.filter(i=>!i.lite),aside=every.length-items.length;
+  const ds=iso(now),dw=dowOf(now),wk=iso(monday(now)),lite=liteOn(ds),off=offWeek(now),every=itemsFor(now),items=every.filter(i=>!i.lite&&!i.off),aside=every.length-items.length;
   const hr=clock.getHours()+clock.getMinutes()/60+(late?24:0);
   const used=new Set();
   const blocks=C().days[dw].b.map(({s,e,k,l,sub})=>{
@@ -507,7 +512,8 @@ function renderToday(){
   return `<header class="vh"><div><p class="eyebrow">${dayTitle(dw,now)}${lite?" · Minimum day":""}</p><h1>${DOWL[dw]}, ${MONTHS[now.getMonth()]} ${now.getDate()}</h1></div>
     <div class="vh-actions"><button type="button" class="ghost small toggle" data-lite="${ds}" aria-pressed="${lite}">Minimum day</button></div></header>
   ${catchUp(now)}
-  ${lite?`<section class="card lite-note"><p><strong>Minimum day.</strong> Just the gym and ${esc(dailyName)}. ${aside?`${aside} other item${aside===1?" is":"s are"} set aside and won't count as missed.`:"Nothing else is planned today anyway."}</p></section>`:""}
+  ${off?`<section class="card lite-note"><p><strong>Week off.</strong> Nothing this week counts as missed, and streaks pause.</p><div><button type="button" class="ghost small" data-off="${wk}" aria-pressed="true">Count this week again</button></div></section>`:""}
+  ${lite&&!off?`<section class="card lite-note"><p><strong>Minimum day.</strong> Just the gym and ${esc(dailyName)}. ${aside?`${aside} other item${aside===1?" is":"s are"} set aside and won't count as missed.`:"Nothing else is planned today anyway."}</p></section>`:""}
   <div class="today">
     ${focusCard}
     <div class="side">
@@ -545,9 +551,10 @@ function renderWeek(){
   const tCarry=weekOff===0?T.filter(([,t])=>t.week<wk&&!t.doneAt).sort(byCreated):[];
   const swaps=C().days.map((d,dw)=>(d.gym||"").includes("/")?`${gymName(dw,W)} ${DOW[dw]}`:null).filter(Boolean).join(", ");
   return `<header class="vh"><div><p class="eyebrow">${weekOff===0?"This week":weekOff===1?"Next week":weekOff===-1?"Last week":`Week ${isoWeekNo(W)}`}</p><h1>${short(W)} – ${short(E)}</h1></div>
-    <div class="vh-actions">${weekOff===0||weekOff===1?`<button type="button" class="ghost" data-view="plan">Plan</button>`:""}<button type="button" class="icon-btn" data-wk="-1" aria-label="Previous week">${ICON.prev}</button>${weekOff?`<button type="button" class="ghost" data-wk="0">Today</button>`:""}<button type="button" class="icon-btn" data-wk="1" aria-label="Next week">${ICON.next}</button></div></header>
+    <div class="vh-actions"><button type="button" class="ghost small toggle" data-off="${wk}" aria-pressed="${offWeek(W)}">Week off</button>${weekOff===0||weekOff===1?`<button type="button" class="ghost" data-view="plan">Plan</button>`:""}<button type="button" class="icon-btn" data-wk="-1" aria-label="Previous week">${ICON.prev}</button>${weekOff?`<button type="button" class="ghost" data-wk="0">Today</button>`:""}<button type="button" class="icon-btn" data-wk="1" aria-label="Next week">${ICON.next}</button></div></header>
   <section class="card"><div class="week-sum">${ring(st.done,st.total,56)}<p><strong>${st.done} of ${st.total} done</strong><span class="muted">Gym ${st.gym} of ${st.gymT}${swaps?` · ${swaps}`:""}</span></p>
     <p class="legend"><span><i class="kd gym"></i>Gym</span><span><i class="kd chore"></i>Every week</span><span><i class="kd rot"></i>Rotation</span><span><i class="kd todo"></i>To-do</span></p></div></section>
+  ${offWeek(W)?`<section class="card lite-note"><p><strong>Week off.</strong> Nothing this week counts as missed, and streaks pause.</p></section>`:""}
   <div class="strip" role="group" aria-label="Pick a day">${strip}</div>
   <div class="days">${days}</div>
   <div class="two">
@@ -604,11 +611,11 @@ function renderChores(){
   <section class="card"><h2>Year at a glance</h2><div class="year">${year}</div></section>`;
 }
 
-function reviewHtml(today){
-  const slip=slipping(today);
-  if(!slip.length)return `<p class="empty">Nothing done less than half the time over the last 8 finished weeks.</p>`;
+function reviewHtml(today,weeks=4){
+  const slip=slipping(today,weeks);
+  if(!slip.length)return `<p class="empty">Nothing done less than half the time over the last ${weeks} finished weeks.</p>`;
   const c=C();
-  return `<p class="note">Done less than half the time over the last 8 weeks. Change the plan so it fits your real week.</p><div class="rv-list">${slip.map(s=>{
+  return `<p class="note">Done less than half the time over the last ${weeks} finished weeks. Change the plan so it fits your real week.</p><div class="rv-list">${slip.map(s=>{
     const wi=c.weekly.findIndex(w=>w.id===s.g),w=c.weekly[wi];
     const stat=[`done ${s.done} of ${s.of}`,s.skipped?`skipped ${s.skipped}`:"",s.missed?`missed ${s.missed}`:""].filter(Boolean).join(" · ");
     const acts=w?`${w.every>1?"":`<button type="button" class="ghost small" data-rv="every" data-i="${wi}">Every other week</button>`}<button type="button" class="ghost small" data-edit="weekly:${wi}">Change day</button><button type="button" class="ghost small" data-rv="drop" data-i="${wi}">Remove</button>`
@@ -622,28 +629,56 @@ function reviewAction(b){
   if(b.dataset.rv==="every"){w.every=2;w.parity=isoWeekNo(logicalToday())%2;saveConfig(n,"Now every other week")}
   else{n.weekly.splice(i,1);saveConfig(n,`Removed "${w.text.length>36?w.text.slice(0,36)+"…":w.text}"`)}
 }
+// How far back History looks; kept on this device. Four weeks reads as a month.
+const HR_KEY="scheduler-history-weeks";
+let hWeeks=(()=>{try{return Number(localStorage.getItem(HR_KEY))||4}catch(e){return 4}})();
+// Everything left unticked on past days in the range, one entry per item with the dates it was missed.
+// Skipped items, minimum-day items and weeks off are not missed.
+function missedIn(today,weeks){
+  const ts=iso(today),cur=monday(today),S=startWeek(),m=new Map();
+  for(let k=0;k<weeks;k++){
+    const W=addDays(cur,-7*k);if(W<S)break;
+    for(let i=0;i<7;i++){
+      const d=addDays(W,i);if(iso(d)>=ts)continue;
+      ownItems(d).forEach(it=>{
+        if(it.extra||it.skipped||isDone(it))return;
+        const g=it.group||it.key,e=m.get(g)||{name:it.kind==="gym"?`Gym on ${DOWL[dowOf(d)]}`:it.text,kind:it.kind,days:[]};
+        e.days.push(d);m.set(g,e);
+      });
+    }
+  }
+  return [...m.values()].sort((x,y)=>y.days.length-x.days.length);
+}
 function renderHistory(){
-  const c=C(),today=logicalToday(),cur=monday(today),S=startWeek();
+  const c=C(),today=logicalToday(),cur=monday(today),S=startWeek(),N=hWeeks;
   const rows=[];
-  for(let k=0;k<12;k++){const W=addDays(cur,-7*k);if(W<S)break;rows.push([W,weekStats(W)])}
-  const cs=weekStats(cur);
+  for(let k=0;k<N;k++){const W=addDays(cur,-7*k);if(W<S)break;rows.push([W,weekStats(W),offWeek(W)])}
+  const cs=weekStats(cur),offN=rows.filter(r=>r[2]).length;
+  let td=0,tt=0;rows.forEach(([,st,off])=>{if(!off){td+=st.done;tt+=st.total}});
   const mon=ymOf(today),m=today.getMonth()+1;let rd=0,rt=0;
   c.rot.forEach(w=>w.items.forEach(it=>{if(!inMonth(it.months,m))return;const ref={store:"months",doc:mon,key:`w${w.n}:${it.id}`};if(skipOf(ref))return;rt++;if(isDone(ref))rd++}));
-  const streaks=groups().map(g=>({name:g.name,...streak(g,today)})).filter(s=>s.n>=2).sort((a,b)=>b.n-a.n).slice(0,8);
-  const pct=s=>s.total?Math.round(s.done/s.total*100):0;
-  return `<header class="vh"><div><p class="eyebrow">Since the week of ${short(S)}</p><h1>History</h1></div></header>
+  const streaks=groups().map(g=>({name:g.name,...streak(g,today)})).filter(x=>x.n>=2).sort((x,y)=>y.n-x.n).slice(0,8);
+  const pct=x=>x.total?Math.round(x.done/x.total*100):0;
+  const miss=missedIn(today,N),missN=miss.reduce((t,e)=>t+e.days.length,0);
+  const range=[[4,"4 weeks"],[8,"8 weeks"],[12,"12 weeks"],[26,"6 months"]];
+  return `<header class="vh"><div><p class="eyebrow">Last ${N} weeks${offN?` · ${offN} off`:""}</p><h1>History</h1></div></header>
+  <div class="seg" role="group" aria-label="How far back">${range.map(([n,l])=>`<button type="button" data-hrange="${n}" aria-pressed="${n===N}">${l}</button>`).join("")}</div>
   <div class="tiles">
+    <div class="tile"><b>${tt?Math.round(td/tt*100):0}%</b><span>Done in the last ${N} weeks (${td} of ${tt})${offN?`, not counting ${offN} week${offN===1?"":"s"} off`:""}</span></div>
     <div class="tile"><b>${pct(cs)}%</b><span>This week so far (${cs.done} of ${cs.total})</span></div>
     <div class="tile"><b>${cs.gym} of ${cs.gymT}</b><span>Gym sessions this week</span></div>
     <div class="tile"><b>${rd} of ${rt}</b><span>${MONTHS[m-1]} rotation items done</span></div>
   </div>
-  <section class="card"><h2>Weekly completion</h2>
-    <div class="hrows">${rows.map(([W,s],i)=>`<div class="hrow${i===0?" cur":""}"><span class="w">${i===0?"This week":short(W)}</span>${meter(s.done,s.total)}<span class="p">${pct(s)}%</span><span class="g">Gym ${s.gym}/${s.gymT}</span></div>`).join("")}</div>
-    ${rows.length<2?`<p class="note">Past weeks appear here as you use the app. Everything counts: every-week chores, rotation items, gym sessions and to-dos. Skipped items don't count against you, and made-up ones count as done.</p>`:""}
+  <section class="card"><h2>Week by week</h2>
+    <div class="hrows">${rows.map(([W,st,off],i)=>`<div class="hrow${i===0?" cur":""}${off?" off":""}"><span class="w">${i===0?"This week":short(W)}</span>${off?`<span class="offlbl">Week off</span>`:`${meter(st.done,st.total)}<span class="p">${pct(st)}%</span>`}<span class="g">${off?"":`Gym ${st.gym}/${st.gymT}`}</span><button type="button" class="ghost small toggle" data-off="${iso(W)}" aria-pressed="${off}" aria-label="${off?"Count the week of "+short(W)+" again":"Mark the week of "+short(W)+" as a week off"}">Off</button></div>`).join("")}</div>
+    <p class="note">Away for a week? Tap Off and nothing in it counts as missed; streaks pause instead of breaking. You can also mark a week off ahead of time on the Week screen.</p>
+  </section>
+  <section class="card"><header><h2>Missed in the last ${N} weeks</h2>${missN?`<span class="count">${missN} in all</span>`:""}</header>
+    ${miss.length?`<div class="rv-list">${miss.slice(0,25).map(e=>{const ds=e.days.sort((x,y)=>y-x),shown=ds.slice(0,4).map(short).join(", ")+(ds.length>4?` and ${ds.length-4} more`:"");return `<div class="rv-row"><span class="txt"><i class="kd ${e.kind}"></i>${esc(e.name)}<span class="sub">${ds.length} time${ds.length===1?"":"s"} · ${shown}</span></span></div>`}).join("")}</div>${miss.length>25?`<p class="note">And ${miss.length-25} more items.</p>`:""}`:`<p class="empty">Nothing missed. Skipped items, minimum days and weeks off don't count.</p>`}
   </section>
   <div class="two">
-    <section class="card"><h2>Streaks</h2>${streaks.length?`<ul class="rank">${streaks.map(s=>`<li><span>${esc(s.name)}</span><b>${s.n} ${s.unit}</b></li>`).join("")}</ul>`:`<p class="empty">No streaks yet. Anything you do two weeks in a row (two days for the daily tidy) shows up here.</p>`}</section>
-    <section class="card"><h2>Keeps slipping</h2>${reviewHtml(today)}</section>
+    <section class="card"><h2>Streaks</h2>${streaks.length?`<ul class="rank">${streaks.map(x=>`<li><span>${esc(x.name)}</span><b>${x.n} ${x.unit}</b></li>`).join("")}</ul>`:`<p class="empty">No streaks yet. Anything you do two weeks in a row (two days for the daily tidy) shows up here.</p>`}</section>
+    <section class="card"><h2>Keeps slipping</h2>${reviewHtml(today,N)}</section>
   </div>`;
 }
 
@@ -693,7 +728,7 @@ function renderEdit(){
 // From Saturday on, plan next week; earlier in the week, plan the rest of this one.
 const planStart=()=>{const t=logicalToday();return dowOf(t)>=5?addDays(monday(t),7):monday(t)};
 function renderPlan(){
-  const W=planStart(),P=addDays(W,-7),st=weekStats(P),wk=iso(W),T=Object.entries(state.todos);
+  const W=planStart(),P=addDays(W,-7),pOff=offWeek(P),st=weekStats(P),wk=iso(W),T=Object.entries(state.todos);
   const missed=[];let skipped=0;
   for(let i=0;i<7;i++){const d=addDays(P,i);ownItems(d).forEach(it=>{if(it.extra)return;if(it.skipped)skipped++;else if(!isDone(it))missed.push([d,it])})}
   // One line per item, with the days it was missed.
@@ -706,12 +741,12 @@ function renderPlan(){
     return `<div class="pl-day"><div class="pl-name"><b>${DOW[i]} ${d.getDate()}</b><span>${esc(dayTitle(i,d))}</span></div><span class="pl-load">${n} item${n===1?"":"s"}${mins?` · ${dur(mins/60)}`:""}</span><button type="button" class="ghost small toggle" data-lite="${ds}" aria-pressed="${lite}">Minimum day</button></div>`;
   }).join("");
   return `<header class="vh"><div><p class="eyebrow">Plan the week</p><h1>Week of ${short(W)}</h1></div></header>
-  <section class="card"><h2>1. Last week</h2><div class="week-sum">${ring(st.done,st.total,56)}<p><strong>${st.done} of ${st.total} done</strong><span class="muted">Gym ${st.gym} of ${st.gymT}${skipped?` · ${skipped} skipped`:""}</span></p></div>
+  <section class="card"><h2>1. Last week</h2><div class="week-sum">${ring(st.done,st.total,56)}<p><strong>${st.done} of ${st.total} done</strong><span class="muted">${pOff?"Marked as a week off":`Gym ${st.gym} of ${st.gymT}${skipped?` · ${skipped} skipped`:""}`}</span></p></div>
     ${missed.length?`<span class="grp-h">Didn't happen</span><ul class="pl-missed">${grouped.slice(0,10).map(([t,k,ds])=>`<li><i class="kd ${k}"></i><span>${esc(t)}</span><b>${ds.length>2?`${ds.length} days`:ds.join(", ")}</b></li>`).join("")}${grouped.length>10?`<li class="more">and ${grouped.length-10} more</li>`:""}</ul><p class="note">If the same things keep landing here, History shows what keeps slipping and can make it lighter.</p>`:`<p class="note">Nothing missed last week.</p>`}
   </section>
   <section class="card"><h2>2. Carried-over to-dos</h2>${carry.length?`<div class="rv-list">${carry.map(([id,t])=>`<div class="rv-row"><span class="txt">${esc(t.title)}<span class="sub">From the week of ${short(parse(t.week))}</span></span><span class="cu-acts"><button type="button" class="ghost small" data-carry="${esc(id)}">Do in the week ahead</button><button type="button" class="ghost small" data-del="${esc(id)}">Drop</button></span></div>`).join("")}</div>`:`<p class="empty">Nothing carried over.</p>`}
     <div><button type="button" class="ghost small add-row" data-open-add>${ICON.plus} Add a to-do</button></div></section>
-  <section class="card"><h2>3. The week ahead</h2><p class="note">Busy day coming? Make it a minimum day now: just the gym and the daily item, and the rest won't count as missed.</p><div class="pl-days">${days}</div></section>
+  <section class="card"><header><h2>3. The week ahead</h2><button type="button" class="ghost small toggle" data-off="${wk}" aria-pressed="${offWeek(W)}">Whole week off</button></header><p class="note">Busy day coming? Make it a minimum day now: just the gym and the daily item, and the rest won't count as missed.</p><div class="pl-days">${days}</div></section>
   <div class="pl-finish"><button type="button" class="primary" data-plan-done>Done planning</button></div>`;
 }
 function carryTodo(id){
@@ -949,6 +984,8 @@ document.addEventListener("click",e=>{
   else if(b.id==="signout"){if(fb)fb.A.signOut(fb.auth)}
   else if(b.dataset.close!==undefined){const d=b.closest("dialog");if(d)d.close()}
   else if(b.dataset.cu!==undefined)catchAction(b);
+  else if(b.dataset.hrange!==undefined){hWeeks=Number(b.dataset.hrange);try{localStorage.setItem(HR_KEY,String(hWeeks))}catch(e){}render()}
+  else if(b.dataset.off!==undefined){const wk=b.dataset.off,on=b.getAttribute("aria-pressed")!=="true";withUndo("weeks",wk,()=>setOff(wk,on),on?`Week of ${short(parse(wk))} marked off`:`Week of ${short(parse(wk))} counts again`)}
   else if(b.dataset.lite!==undefined){const ds=b.dataset.lite,on=b.getAttribute("aria-pressed")!=="true",nm=DOWL[dowOf(parse(ds))];withUndo("weeks",iso(monday(parse(ds))),()=>setLite(ds,on),on?`${nm} is a minimum day`:`${nm} is a full day again`)}
   else if(b.dataset.rv!==undefined)reviewAction(b);
   else if(b.dataset.carry!==undefined)carryTodo(b.dataset.carry);
