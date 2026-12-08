@@ -29,6 +29,9 @@
       <span>Scheduler</span>
     </a>
     <span class="status" id="status" role="status"><i></i><span>Connecting</span></span>
+    <button type="button" class="icon-btn edit-btn" data-view="edit" aria-label="Edit your plan">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>
+    </button>
     <button type="button" id="signout" class="ghost small" hidden>Sign out</button>
   </header>
 
@@ -49,6 +52,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-4M12 16V7M17 16v-6"/></svg>
       <span>History</span><kbd>4</kbd>
     </button>
+    <button type="button" class="tab side" data-view="edit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>
+      <span>Edit plan</span><kbd>5</kbd>
+    </button>
     <button type="button" class="tab new" data-open-add>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span>New to-do</span><kbd>N</kbd>
@@ -62,7 +69,7 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
 </button>
 
-<dialog id="sheet" aria-labelledby="sheet-title">
+<dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
   <form id="add" autocomplete="off">
     <div class="grab" aria-hidden="true"></div>
     <h2 id="sheet-title">New to-do</h2>
@@ -80,5 +87,8 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="move" class="sheet" aria-labelledby="move-title"><form id="move-form" autocomplete="off"></form></dialog>
+<dialog id="editor" class="sheet" aria-labelledby="ed-title"><form id="ed-form" autocomplete="off"></form></dialog>
 </body>
 </html>
