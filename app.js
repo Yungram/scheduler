@@ -279,21 +279,39 @@ function delTodo(id){const o={...state.todos};delete o[id];state.todos=o;persist
 // ---------- rendering ----------
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const cid=(...p)=>"c-"+p.join("-").replace(/[^a-zA-Z0-9_-]/g,"_");
-function itemRow(it,dot){
+const SVG=d=>`<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON={prev:SVG('<path d="M15 5l-7 7 7 7"/>'),next:SVG('<path d="M9 5l7 7-7 7"/>'),x:SVG('<path d="M6 6l12 12M18 6L6 18"/>'),plus:SVG('<path d="M12 5v14M5 12h14"/>')};
+
+// `p` prefixes the checkbox id when the same item could appear twice on screen.
+function itemRow(it,o={}){
   const c=checkedAt(it.store,it.doc,it.key);
-  return `<label class="item"><input type="checkbox" id="${cid(it.store,it.doc,it.key)}" data-s="${it.store}" data-d="${it.doc}" data-k="${esc(it.key)}"${c?" checked":""}><span>${dot?`<i class="kd ${it.kind}"></i>`:""}${esc(it.text)}${it.mins?`<span class="min">${it.mins} min</span>`:""}${it.seasonal?`<span class="badge">Seasonal</span>`:""}${it.extra?`<span class="badge">Catch-up</span>`:""}</span></label>`;
+  const tags=(it.mins?`<span class="min">${it.mins} min</span>`:"")+(it.seasonal?`<span class="tag season">Seasonal</span>`:"")+(it.extra?`<span class="tag">Catch-up</span>`:"");
+  return `<label class="item${c?" done":""}"><input type="checkbox" class="cb" id="${(o.p||"")+cid(it.store,it.doc,it.key)}" data-s="${it.store}" data-d="${it.doc}" data-k="${esc(it.key)}"${c?" checked":""}><span class="txt">${o.dot?`<i class="kd ${it.kind}"></i>`:""}${esc(o.text||it.text)}${tags?`<span class="meta">${tags}</span>`:""}</span></label>`;
 }
 function todoRow(id,t,today,dot){
   const sub=[];
   if(t.week<iso(monday(today))&&!t.doneAt)sub.push(`Carried over from the week of ${short(parse(t.week))}`);
   else if(t.date&&t.date!==iso(today))sub.push(DOWL[dowOf(parse(t.date))]);
-  return `<div class="todo"><label class="item"><input type="checkbox" id="${cid("todo",id)}" data-todo="${esc(id)}"${t.doneAt?" checked":""}><span>${dot?`<i class="kd todo"></i>`:""}${esc(t.title)}${sub.length?`<span class="sub">${sub.join(" · ")}</span>`:""}</span></label><button type="button" class="x" data-del="${esc(id)}" aria-label="Delete ${esc(t.title)}">×</button></div>`;
+  return `<div class="todo-row"><label class="item${t.doneAt?" done":""}"><input type="checkbox" class="cb" id="${cid("todo",id)}" data-todo="${esc(id)}"${t.doneAt?" checked":""}><span class="txt">${dot?`<i class="kd todo"></i>`:""}${esc(t.title)}${sub.length?`<span class="sub">${sub.join(" · ")}</span>`:""}</span></label><button type="button" class="x" data-del="${esc(id)}" aria-label="Delete ${esc(t.title)}">${ICON.x}</button></div>`;
 }
 const meter=(d,t)=>`<div class="meter" role="img" aria-label="${d} of ${t} done"><i style="width:${t?Math.round(d/t*100):0}%"></i></div>`;
+function ring(d,t,size=64){
+  const r=(size-8)/2,c=+(2*Math.PI*r).toFixed(2),off=+(c*(1-(t?d/t:0))).toFixed(2),m=size/2;
+  return `<div class="ring-wrap"><svg class="ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${d} of ${t} done"><circle class="ring-bg" cx="${m}" cy="${m}" r="${r}"/><circle class="ring-fg" cx="${m}" cy="${m}" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${off}" transform="rotate(-90 ${m} ${m})"/></svg><b>${t?Math.round(d/t*100):0}%</b></div>`;
+}
 const todosList=(arr,today,empty)=>arr.length?`<div class="list">${arr.map(([id,t])=>todoRow(id,t,today)).join("")}</div>`:`<p class="empty">${empty}</p>`;
 const byCreated=(a,b)=>(a[1].createdAt||"").localeCompare(b[1].createdAt||"");
+const isDone=i=>!!checkedAt(i.store,i.doc,i.key);
+function dur(h){const m=Math.max(1,Math.round(h*60));if(m<60)return `${m} min`;const hh=Math.floor(m/60),mm=m%60;return mm?`${hh} h ${mm} min`:`${hh} h`}
+function dayTitle(dw,date){const g=GYM[dw]!==undefined?gymName(dw,date):"Rest day";return `${SCHEDULE[dw].t} · ${g}`}
 
-function dayTitle(dw,date){const g=GYM[dw]!==undefined?gymName(dw,date):"Rest";return `${SCHEDULE[dw].t} · ${g}`}
+function blockItems(b,now,p){
+  const reg=b.its.filter(i=>i.kind!=="rot"),rot=b.its.filter(i=>i.kind==="rot");
+  let h="";
+  if(reg.length)h+=`<div class="list">${reg.map(i=>itemRow(i,{p,text:b.k==="gym"?"Mark today's session done":undefined})).join("")}</div>`;
+  if(rot.length)h+=`<span class="grp-h">${rot[0].extra?"Catch-up: this month's unfinished rotation":`Week ${Math.ceil(now.getDate()/7)} focus: ${esc(rot[0].focus)}`}</span><div class="list">${rot.map(i=>itemRow(i,{p})).join("")}</div>`;
+  return h;
+}
 
 function renderToday(){
   // Until 5 AM it is still the previous day's schedule (you're up late, not starting a new day).
@@ -301,61 +319,79 @@ function renderToday(){
   const ds=iso(now),dw=dowOf(now),wk=iso(monday(now)),items=itemsFor(now);
   const hr=clock.getHours()+clock.getMinutes()/60+(late?24:0);
   const used=new Set();
-  const blocks=SCHEDULE[dw].b.map(([s,e,k,l,sub])=>{
-    const its=items.filter(i=>i.at===s);its.forEach(i=>used.add(i));
-    const reg=its.filter(i=>i.kind!=="rot"),rot=its.filter(i=>i.kind==="rot");
-    const label=k==="gym"?`Gym: ${gymName(dw,now)}`:l;
-    const isNow=hr>=s&&hr<e,past=hr>=e;
-    let inner="";
-    if(reg.length&&k!=="gym")inner+=`<div class="list">${reg.map(i=>itemRow(i)).join("")}</div>`;
-    if(k==="gym"&&reg.length)inner+=`<div class="list">${reg.map(i=>itemRow({...i,text:"Done"})).join("")}</div>`;
-    if(rot.length)inner+=`<span class="grp-h">${rot[0].extra?"Catch-up: this month's unfinished rotation":`Week ${Math.ceil(now.getDate()/7)} focus: ${esc(rot[0].focus)}`}</span><div class="list">${rot.map(i=>itemRow(i)).join("")}</div>`;
-    return `<div class="b${isNow?" now":""}${past&&!isNow?" past":""}"><time>${fmtT(s)}</time><div class="k ${k}"><div class="lbl">${esc(label)}${sub?`<em>${esc(sub)}</em>`:""}${isNow?`<span class="nowtag">Now</span>`:""}</div>${inner}</div></div>`;
+  const blocks=SCHEDULE[dw].b.map(([s,e,k,l,sub])=>{const its=items.filter(i=>i.at===s);its.forEach(i=>used.add(i));return {s,e,k,label:k==="gym"?`Gym: ${gymName(dw,now)}`:l,sub,its}});
+  const open=b=>b.its.some(i=>!isDone(i));
+  const cur=blocks.find(b=>hr>=b.s&&hr<b.e);
+  const focus=(cur&&cur.its.length&&open(cur)?cur:null)||blocks.find(b=>b.s>=hr&&b.its.length&&open(b))||null;
+
+  let focusCard;
+  if(focus){
+    const isNow=focus===cur;
+    focusCard=`<section class="focus${isNow?"":" next"}" aria-label="${isNow?"Now":"Up next"}">
+      <p class="eyebrow">${isNow?`<i class="pulse"></i>Now · ends in ${dur(focus.e-hr)}`:`Up next · in ${dur(focus.s-hr)}`}</p>
+      <div><h2>${esc(focus.label)}</h2><p class="when">${fmtT(focus.s)} – ${fmtT(focus.e)}${focus.sub?` · ${esc(focus.sub)}`:""}</p></div>
+      ${blockItems(focus,now,"f-")}
+    </section>`;
+  }else{
+    focusCard=`<section class="focus calm" aria-label="Now"><p class="eyebrow">${cur?`Now · ${esc(cur.label)}`:"Later today"}</p><h2>${items.every(isDone)?"Everything on today's list is done.":"Nothing to tick off in the next blocks."}</h2><p class="note">${cur&&cur.e?`Until ${fmtT(cur.e)}.`:""} To-dos and anytime tasks are below.</p></section>`;
+  }
+
+  const tl=blocks.map(b=>{
+    const isNow=b===cur,past=hr>=b.e&&!isNow,inFocus=b===focus;
+    const cls=["tl-row","k-"+b.k,isNow?"now":"",past?"past":"",b.its.length&&!inFocus?"has":"",inFocus?"in-focus":""].filter(Boolean).join(" ");
+    return `<div class="${cls}"><time>${fmtT(b.s)}</time><span class="tl-dot"></span><div class="tl-body"><div class="lbl">${esc(b.label)}${b.sub?`<em>${esc(b.sub)}</em>`:""}</div>${b.its.length&&!inFocus?blockItems(b,now,""):""}</div></div>`;
   }).join("");
+
   const any=items.filter(i=>!used.has(i));
   const T=Object.entries(state.todos);
   const tToday=T.filter(([,t])=>t.date===ds).sort(byCreated);
   const tWeek=T.filter(([,t])=>t.week===wk&&!t.date).sort(byCreated);
   const tCarry=T.filter(([,t])=>t.week<wk&&(!t.doneAt||iso(new Date(t.doneAt))===ds)).sort(byCreated);
-  const all=[...items.map(i=>!!checkedAt(i.store,i.doc,i.key)),...tToday.map(([,t])=>!!t.doneAt)];
+  const all=[...items.map(isDone),...tToday.map(([,t])=>!!t.doneAt)];
   const done=all.filter(Boolean).length;
-  return `<div class="bar"><h1>${DOWL[dw]}, ${MONTHS[now.getMonth()]} ${now.getDate()}</h1><span class="muted">${dayTitle(dw,now)}</span></div>
+  return `<header class="vh"><div><p class="eyebrow">${dayTitle(dw,now)}</p><h1>${DOWL[dw]}, ${MONTHS[now.getMonth()]} ${now.getDate()}</h1></div></header>
   <div class="today">
-    <section class="blocks" aria-label="Today's schedule">${blocks}</section>
+    ${focusCard}
     <div class="side">
-      <section class="panel"><div class="bar"><h2>Today</h2><span class="count">${done} of ${all.length} done</span></div>${meter(done,all.length)}
+      <section class="card"><div class="summary">${ring(done,all.length)}<p><strong>${done} of ${all.length} done</strong>${all.length-done?`${all.length-done} left today`:"All clear for today"}</p></div>
         ${any.length?`<span class="grp-h">Anytime today</span><div class="list">${any.map(i=>itemRow(i)).join("")}</div>`:""}</section>
-      <section class="panel"><h2>To-dos</h2>
-        <span class="grp-h">Today</span>${todosList(tToday,now,"Nothing set for today. Add one above.")}
+      <section class="card"><header><h2>To-dos</h2><button type="button" class="ghost small" data-open-add>${ICON.plus.replace("<svg",'<svg width="16" height="16" style="fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round"')} Add</button></header>
+        <span class="grp-h">Today</span>${todosList(tToday,now,"Nothing set for today.")}
         <span class="grp-h">This week, any day</span>${todosList(tWeek,now,"Nothing else this week.")}
         ${tCarry.length?`<span class="grp-h">Carried over</span>${todosList(tCarry,now,"")}`:""}
       </section>
     </div>
+    <section class="timeline" aria-label="Today's schedule"><div class="tl">${tl}</div></section>
   </div>`;
 }
 
-let weekOff=0;
+let weekOff=0,selDay=null;
 function renderWeek(){
   const today=new Date(),W=addDays(monday(today),7*weekOff),wk=iso(W),ts=iso(today),T=Object.entries(state.todos);
+  if(selDay===null)selDay=weekOff===0?dowOf(today):0;
   const st=weekStats(W),E=addDays(W,6);
-  const days=[0,1,2,3,4,5,6].map(i=>{
+  const dayData=[0,1,2,3,4,5,6].map(i=>{
     const d=addDays(W,i),ds=iso(d),items=itemsFor(d);
     const order=it=>it.kind==="gym"?-1:it.at===null?100:it.at;
     items.sort((a,b)=>order(a)-order(b));
     const td=T.filter(([,t])=>t.date===ds).sort(byCreated);
-    return `<article class="day${ds===ts?" is-today":""}"><header><b>${DOW[i]} ${d.getDate()}</b><span>${dayTitle(i,d)}</span></header>
-      <div class="list">${items.map(it=>itemRow(it,true)).join("")}${td.map(([id,t])=>todoRow(id,t,today,true)).join("")}</div></article>`;
-  }).join("");
+    const tot=items.length+td.length,dn=items.filter(isDone).length+td.filter(([,t])=>t.doneAt).length;
+    return {i,d,ds,items,td,tot,dn};
+  });
+  const strip=dayData.map(x=>`<button type="button" data-day="${x.i}" aria-pressed="${x.i===selDay}" class="${x.ds===ts?"is-today":""}" aria-label="${DOWL[x.i]} ${x.d.getDate()}, ${x.dn} of ${x.tot} done"><small>${DOW[x.i]}</small><b>${x.d.getDate()}</b><i style="--p:${x.tot?Math.round(x.dn/x.tot*100):0}%"></i></button>`).join("");
+  const days=dayData.map(x=>`<article class="day${x.ds===ts?" is-today":""}${x.i===selDay?" sel":""}"><header><b>${DOW[x.i]} ${x.d.getDate()}</b><span>${dayTitle(x.i,x.d)}</span></header>
+      <div class="list">${x.items.map(it=>itemRow(it,{dot:true})).join("")}${x.td.map(([id,t])=>todoRow(id,t,today,true)).join("")}</div></article>`).join("");
   const tWeek=T.filter(([,t])=>t.week===wk&&!t.date).sort(byCreated);
   const tCarry=weekOff===0?T.filter(([,t])=>t.week<wk&&!t.doneAt).sort(byCreated):[];
-  return `<div class="bar"><h1>Week of ${short(W)}–${short(E)}</h1>
-    <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-wk="-1" aria-label="Previous week">‹ Prev</button>${weekOff?`<button type="button" data-wk="0">This week</button>`:""}<button type="button" data-wk="1" aria-label="Next week">Next ›</button></div></div>
-  <section class="panel"><div class="bar"><span class="muted">Gym ${st.gym} of ${st.gymT} · ${isoWeekNo(W)%2===0?"Push Tuesday, Pull Thursday":"Pull Tuesday, Push Thursday"}</span><span class="count">${st.done} of ${st.total} done</span></div>${meter(st.done,st.total)}
-    <p class="note"><i class="kd gym"></i>Gym <i class="kd chore" style="margin-left:10px"></i>Every week <i class="kd rot" style="margin-left:10px"></i>Rotation <i class="kd todo" style="margin-left:10px"></i>To-do</p></section>
+  return `<header class="vh"><div><p class="eyebrow">${weekOff===0?"This week":weekOff===1?"Next week":weekOff===-1?"Last week":`Week ${isoWeekNo(W)}`}</p><h1>${short(W)} – ${short(E)}</h1></div>
+    <div class="vh-actions"><button type="button" class="icon-btn" data-wk="-1" aria-label="Previous week">${ICON.prev}</button>${weekOff?`<button type="button" class="ghost" data-wk="0">Today</button>`:""}<button type="button" class="icon-btn" data-wk="1" aria-label="Next week">${ICON.next}</button></div></header>
+  <section class="card"><div class="week-sum">${ring(st.done,st.total,56)}<p><strong>${st.done} of ${st.total} done</strong><span class="muted">Gym ${st.gym} of ${st.gymT} · ${isoWeekNo(W)%2===0?"Push Tue, Pull Thu":"Pull Tue, Push Thu"}</span></p>
+    <p class="legend"><span><i class="kd gym"></i>Gym</span><span><i class="kd chore"></i>Every week</span><span><i class="kd rot"></i>Rotation</span><span><i class="kd todo"></i>To-do</span></p></div></section>
+  <div class="strip" role="group" aria-label="Pick a day">${strip}</div>
   <div class="days">${days}</div>
   <div class="two">
-    <section class="panel"><h2>Any day this week</h2>${todosList(tWeek,today,"No undated to-dos for this week.")}</section>
-    ${weekOff===0?`<section class="panel"><h2>Carried over</h2>${todosList(tCarry,today,"Nothing left over from earlier weeks.")}</section>`:""}
+    <section class="card"><h2>Any day this week</h2>${todosList(tWeek,today,"No undated to-dos for this week.")}</section>
+    ${weekOff===0?`<section class="card"><h2>Carried over</h2>${todosList(tCarry,today,"Nothing left over from earlier weeks.")}</section>`:""}
   </div>`;
 }
 
@@ -368,10 +404,10 @@ function renderChores(){
   const weeks=ROT.map(w=>{
     const its=w.items.filter(it=>inMonth(it[3],m));
     const mins=its.reduce((a,it)=>a+it[2],0);
-    let h=`<article class="wk${w.n===curN?" current":""}"><header><span class="tag">Week ${w.n} · ${name.slice(0,3)} ${(w.n-1)*7+1}–${w.n*7}</span><h3>${w.title}</h3><span class="min" style="margin:0">About ${Math.round(mins/5)*5} min of extra work</span></header>`;
+    let h=`<article class="card wk${w.n===curN?" current":""}"><header><div><span class="wk-tag">Week ${w.n} · ${name.slice(0,3)} ${(w.n-1)*7+1}–${w.n*7}${w.n===curN?" · this week":""}</span><h3>${w.title}</h3></div><span class="min">~${Math.round(mins/5)*5} min</span></header>`;
     ["Wed","Sat","Sun"].forEach(k=>{
       const g=its.filter(it=>it[0]===k);if(!g.length)return;
-      h+=`<div class="grp"><span class="grp-h">${label[k]}</span>${g.map(it=>{const key=`w${w.n}:${it.slug}`;total++;if(checkedAt("months",mon,key))done++;return itemRow({store:"months",doc:mon,key,text:it[1],mins:it[2],seasonal:!!it[3]})}).join("")}</div>`;
+      h+=`<div class="grp"><span class="grp-h">${label[k]}</span><div class="list">${g.map(it=>{const key=`w${w.n}:${it.slug}`;total++;if(checkedAt("months",mon,key))done++;return itemRow({store:"months",doc:mon,key,text:it[1],mins:it[2],seasonal:!!it[3]})}).join("")}</div></div>`;
     });
     return h+"</article>";
   }).join("");
@@ -379,14 +415,14 @@ function renderChores(){
   const year=MONTHS.map((nm,mi)=>{
     const list=[];ROT.forEach(w=>w.items.forEach(it=>{if(it[3]&&it[3].includes(mi+1))list.push([w.n,it])}));
     const mins=list.reduce((a,[,it])=>a+it[2],0);
-    return `<div class="mo${mi===today.getMonth()?" current":""}"><h3>${nm}<span>${list.length?`+${mins} min`:""}</span></h3>${list.length?`<ul>${list.map(([n,it])=>`<li><b>Wk ${n}</b><span>${esc(it[1])}</span></li>`).join("")}</ul>`:`<p class="empty" style="margin-top:6px">Nothing extra.</p>`}</div>`;
+    return `<div class="mo${mi===today.getMonth()?" current":""}"><h3>${nm}<span>${list.length?`+${mins} min`:""}</span></h3>${list.length?`<ul>${list.map(([n,it])=>`<li><b>Wk ${n}</b><span>${esc(it[1])}</span></li>`).join("")}</ul>`:`<p class="empty" style="margin-top:8px">Nothing extra.</p>`}</div>`;
   }).join("");
-  return `<div class="bar"><h1>${name} rotation</h1>
-    <div style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" data-mo="-1" aria-label="Previous month">‹ Prev</button>${monthOff?`<button type="button" data-mo="0">This month</button>`:""}<button type="button" data-mo="1" aria-label="Next month">Next ›</button></div></div>
-  <section class="panel"><div class="bar"><span class="muted">Week 1 is the 1st–7th, Week 2 the 8th–14th, and so on. The 29th–31st are catch-up days.</span><span class="count">${done} of ${total} done</span></div>${meter(done,total)}</section>
+  return `<header class="vh"><div><p class="eyebrow">Chore rotation</p><h1>${name}</h1></div>
+    <div class="vh-actions"><button type="button" class="icon-btn" data-mo="-1" aria-label="Previous month">${ICON.prev}</button>${monthOff?`<button type="button" class="ghost" data-mo="0">This month</button>`:""}<button type="button" class="icon-btn" data-mo="1" aria-label="Next month">${ICON.next}</button></div></header>
+  <section class="card"><div class="week-sum">${ring(done,total,56)}<p><strong>${done} of ${total} done</strong><span class="muted">Week 1 is the 1st–7th, Week 2 the 8th–14th, and so on. The 29th–31st are catch-up days.</span></p></div></section>
   <div class="weeks">${weeks}</div>
   <div class="two">
-    <section><h2>Every week</h2>
+    <section class="card"><h2>Every week</h2>
       <ul class="ref">
         <li><span class="kk">Daily</span><span>Dishes or load the dishwasher, wipe kitchen counters, 10-minute tidy.</span></li>
         <li><span class="kk">Wednesday</span><span>Groceries, meal prep for Thursday to Saturday, then a kitchen reset and a quick wipe of your bathroom.</span></li>
@@ -395,15 +431,15 @@ function renderChores(){
         <li><span class="kk">Sunday</span><span>Plan the week, laundry and towels, meal prep for Monday to Wednesday, kitchen cleanup.</span></li>
         <li><span class="kk">Dec–Mar</span><span>After each snowfall, shovel and salt the driveway, walk and steps. Keep the furnace and dryer vents outside clear.</span></li>
       </ul>
-      <h2 style="margin-top:12px">When guests stay</h2>
+      <h2>When guests stay</h2>
       <ul class="ref">
         <li><span class="kk">Before</span><span>Fresh sheets, towels out, guest bathroom cleaned top to bottom, toilet paper and soap stocked, quick vacuum and dust of their room. About 45 min, the day before.</span></li>
         <li><span class="kk">After</span><span>Wash the guest sheets and towels, clean the guest bathroom, empty the bins, remake the bed.</span></li>
       </ul>
     </section>
-    <section><h2>One-time setup</h2><p class="note">Do these once, then they stay done.</p><div class="list">${once}</div></section>
+    <section class="card"><h2>One-time setup</h2><p class="note">Do these once, then they stay done.</p><div class="list">${once}</div></section>
   </div>
-  <section style="display:grid;gap:12px"><h2>Year at a glance</h2><div class="year">${year}</div></section>`;
+  <section class="card"><h2>Year at a glance</h2><div class="year">${year}</div></section>`;
 }
 
 function renderHistory(){
@@ -416,64 +452,119 @@ function renderHistory(){
   const streaks=GROUPS.map(g=>({name:g.name,...streak(g,today)})).filter(s=>s.n>=2).sort((a,b)=>b.n-a.n).slice(0,8);
   const slip=slipping(today);
   const pct=s=>s.total?Math.round(s.done/s.total*100):0;
-  return `<div class="bar"><h1>History</h1><span class="muted">Tracking since the week of ${short(S)}</span></div>
+  return `<header class="vh"><div><p class="eyebrow">Since the week of ${short(S)}</p><h1>History</h1></div></header>
   <div class="tiles">
     <div class="tile"><b>${pct(cs)}%</b><span>This week so far (${cs.done} of ${cs.total})</span></div>
     <div class="tile"><b>${cs.gym} of ${cs.gymT}</b><span>Gym sessions this week</span></div>
     <div class="tile"><b>${rd} of ${rt}</b><span>${MONTHS[m-1]} rotation items done</span></div>
   </div>
-  <section class="panel"><h2>Weekly completion</h2>
+  <section class="card"><h2>Weekly completion</h2>
     <div class="hrows">${rows.map(([W,s],i)=>`<div class="hrow${i===0?" cur":""}"><span class="w">${i===0?"This week":short(W)}</span>${meter(s.done,s.total)}<span class="p">${pct(s)}%</span><span class="g">Gym ${s.gym}/${s.gymT}</span></div>`).join("")}</div>
     ${rows.length<2?`<p class="note">Past weeks appear here as you use the app. Everything counts: every-week chores, rotation items, gym sessions and to-dos.</p>`:""}
   </section>
   <div class="two">
-    <section class="panel"><h2>Streaks</h2>${streaks.length?`<ul class="rank">${streaks.map(s=>`<li><span>${esc(s.name)}</span><b>${s.n} ${s.unit}</b></li>`).join("")}</ul>`:`<p class="empty">No streaks yet. Anything you do two weeks in a row (two days for the daily tidy) shows up here.</p>`}</section>
-    <section class="panel"><h2>Keeps slipping</h2>${slip.length?`<ul class="rank">${slip.map(s=>`<li><span>${esc(s.name)}</span><b>missed ${s.missed} of ${s.of}</b></li>`).join("")}</ul>`:`<p class="empty">Nothing missed more than half the time over the last 8 finished weeks.</p>`}</section>
+    <section class="card"><h2>Streaks</h2>${streaks.length?`<ul class="rank">${streaks.map(s=>`<li><span>${esc(s.name)}</span><b>${s.n} ${s.unit}</b></li>`).join("")}</ul>`:`<p class="empty">No streaks yet. Anything you do two weeks in a row (two days for the daily tidy) shows up here.</p>`}</section>
+    <section class="card"><h2>Keeps slipping</h2>${slip.length?`<ul class="rank">${slip.map(s=>`<li><span>${esc(s.name)}</span><b>missed ${s.missed} of ${s.of}</b></li>`).join("")}</ul>`:`<p class="empty">Nothing missed more than half the time over the last 8 finished weeks.</p>`}</section>
   </div>`;
 }
 
+const VIEWS=["today","week","chores","history"];
 let view="today";
+function setView(v){
+  if(!VIEWS.includes(v))return;
+  view=v;try{history.replaceState(null,"","#"+v)}catch(_){}
+  render();
+  const main=document.getElementById("view");main.scrollTop=0;window.scrollTo(0,0);
+}
 function render(){
   const a=document.activeElement,fid=a&&a.id&&a.closest&&a.closest("#view")?a.id:null;
-  document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",String(t.dataset.view===view)));
+  document.body.dataset.mode=mode;
+  document.querySelectorAll(".tab[data-view]").forEach(t=>{if(t.dataset.view===view)t.setAttribute("aria-current","page");else t.removeAttribute("aria-current")});
+  const main=document.getElementById("view");
   if(mode==="signedout"){
-    document.getElementById("add").hidden=true;
-    document.getElementById("view").innerHTML=`<section class="panel gate"><h1>Sign in to your week</h1><p class="note">Your schedule, chores and to-dos are saved to your account, so they match on every device.</p><div><button type="button" id="signin" class="primary">Sign in with Google</button></div><p class="note" id="gate-msg" role="status"></p></section>`;
+    main.innerHTML=`<section class="card gate"><img src="icon.svg" alt="" width="56" height="56"><h1>Your week, on every device</h1><p class="note">Sign in once on each phone and computer. Your schedule, chores and to-dos stay in step.</p><button type="button" id="signin" class="primary">Sign in with Google</button><p class="note" id="gate-msg" role="status"></p></section>`;
     return;
   }
-  document.getElementById("add").hidden=!(view==="today"||view==="week");
-  document.getElementById("view").innerHTML=`<div style="display:grid;gap:20px">${{today:renderToday,week:renderWeek,chores:renderChores,history:renderHistory}[view]()}</div>`;
-  if(fid){const el=document.getElementById(fid);if(el)el.focus()}
-}
-function fillWhen(){
-  const today=new Date(),sel=document.getElementById("add-when"),W=monday(today),opts=[[`d:${iso(today)}`,"Today"],[`d:${iso(addDays(today,1))}`,"Tomorrow"]];
-  for(let i=dowOf(today)+2;i<7;i++)opts.push([`d:${iso(addDays(W,i))}`,DOWL[i]]);
-  opts.push([`w:${iso(W)}`,"Any day this week"],[`w:${iso(addDays(W,7))}`,"Next week"]);
-  const prev=sel.value;sel.innerHTML=opts.map(([v,l])=>`<option value="${v}">${l}</option>`).join("");
-  if(opts.some(o=>o[0]===prev))sel.value=prev;
+  main.innerHTML=`<div class="view">${{today:renderToday,week:renderWeek,chores:renderChores,history:renderHistory}[view]()}</div>`;
+  if(fid){const el=document.getElementById(fid);if(el)el.focus({preventScroll:true})}
 }
 
+// ---------- new to-do sheet ----------
+const sheet=document.getElementById("sheet");
+function buildWhen(){
+  const today=new Date(),W=monday(today),opts=[[`d:${iso(today)}`,"Today"],[`d:${iso(addDays(today,1))}`,"Tomorrow"]];
+  for(let i=dowOf(today)+2;i<7;i++)opts.push([`d:${iso(addDays(W,i))}`,DOWL[i]]);
+  opts.push([`w:${iso(W)}`,"This week"],[`w:${iso(addDays(W,7))}`,"Next week"]);
+  const box=document.getElementById("when"),prev=(box.querySelector("input:checked")||{}).value;
+  const pick=opts.some(o=>o[0]===prev)?prev:opts[0][0];
+  box.innerHTML=opts.map(([v,l],i)=>`<label class="chip"><input type="radio" name="when" id="when-${i}" value="${v}"${v===pick?" checked":""}><span>${l}</span></label>`).join("");
+}
+function openAdd(){
+  if(mode==="signedout")return;
+  buildWhen();document.getElementById("add-title").value="";
+  if(!sheet.open)sheet.showModal();
+  document.getElementById("add-title").focus();
+}
+sheet.addEventListener("click",e=>{if(e.target===sheet)sheet.close()});
+document.getElementById("add").addEventListener("submit",e=>{
+  e.preventDefault();
+  const inp=document.getElementById("add-title"),v=inp.value.trim();if(!v)return;
+  const when=(document.querySelector("#when input:checked")||{}).value;if(!when)return;
+  addTodo(v,when);sheet.close();toast(`Added "${v.length>40?v.slice(0,40)+"…":v}"`);
+});
+
+// ---------- toast with undo ----------
+let toastTimer=null;
+function toast(msg,undo){
+  let el=document.getElementById("toast");
+  if(!el){el=document.createElement("div");el.id="toast";el.className="toast";el.setAttribute("role","status");document.body.appendChild(el)}
+  el.innerHTML=`<span>${esc(msg)}</span>${undo?`<button type="button" id="toast-undo">Undo</button>`:""}`;
+  el.hidden=false;
+  if(undo)document.getElementById("toast-undo").onclick=()=>{undo();el.hidden=true};
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.hidden=true},undo?6000:2500);
+}
+function deleteWithUndo(id){
+  const t=state.todos[id];if(!t)return;
+  delTodo(id);
+  toast(`Deleted "${t.title.length>40?t.title.slice(0,40)+"…":t.title}"`,()=>{state.todos={...state.todos,[id]:t};persist("todos/"+id,t);render()});
+}
+
+// ---------- events ----------
 document.addEventListener("change",e=>{
   const t=e.target;
   if(t.dataset&&t.dataset.k!==undefined)toggle(t.dataset.s,t.dataset.d,t.dataset.k,t.checked);
   else if(t.dataset&&t.dataset.todo!==undefined)toggleTodo(t.dataset.todo,t.checked);
 });
 document.addEventListener("click",e=>{
-  const b=e.target.closest("button");if(!b)return;
+  const b=e.target.closest("button,a[data-view]");if(!b)return;
+  if(b.matches("a[data-view]")){e.preventDefault();setView(b.dataset.view);return}
   if(b.id==="signin")signIn();
   else if(b.id==="signout"){if(fb)fb.A.signOut(fb.auth)}
-  else if(b.dataset.view){view=b.dataset.view;try{history.replaceState(null,"","#"+view)}catch(_){}render()}
-  else if(b.dataset.del!==undefined)delTodo(b.dataset.del);
-  else if(b.dataset.wk!==undefined){weekOff=b.dataset.wk==="0"?0:weekOff+Number(b.dataset.wk);render()}
+  else if(b.dataset.openAdd!==undefined)openAdd();
+  else if(b.dataset.closeSheet!==undefined)sheet.close();
+  else if(b.dataset.view)setView(b.dataset.view);
+  else if(b.dataset.del!==undefined)deleteWithUndo(b.dataset.del);
+  else if(b.dataset.day!==undefined){selDay=Number(b.dataset.day);render()}
+  else if(b.dataset.wk!==undefined){weekOff=b.dataset.wk==="0"?0:weekOff+Number(b.dataset.wk);selDay=null;render()}
   else if(b.dataset.mo!==undefined){monthOff=b.dataset.mo==="0"?0:monthOff+Number(b.dataset.mo);render()}
 });
-document.getElementById("add").addEventListener("submit",e=>{
-  e.preventDefault();const inp=document.getElementById("add-title"),v=inp.value.trim();if(!v)return;
-  addTodo(v,document.getElementById("add-when").value);inp.value="";inp.focus();
+// Keyboard: N for a new to-do, 1-4 to switch views (not while typing).
+document.addEventListener("keydown",e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey||sheet.open||mode==="signedout")return;
+  if(e.target.closest("input,textarea,select,[contenteditable]"))return;
+  if(e.key==="n"||e.key==="N"){e.preventDefault();openAdd()}
+  else if(/^[1-4]$/.test(e.key))setView(VIEWS[Number(e.key)-1]);
 });
 
-const h=(location.hash||"").slice(1);if(["today","week","chores","history"].includes(h))view=h;
+const h=(location.hash||"").slice(1);if(VIEWS.includes(h))view=h;
+window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(VIEWS.includes(v)&&v!==view)setView(v)});
+// Home-screen shortcut "New to-do" opens with ?add=1.
+const wantsAdd=new URLSearchParams(location.search).has("add");
+if(wantsAdd){try{history.replaceState(null,"",location.pathname+location.hash)}catch(_){}}
 let lastDay=iso(new Date());
-setInterval(()=>{const d=iso(new Date());if(d!==lastDay){lastDay=d;fillWhen()}if(!document.getElementById("view").contains(document.activeElement))render()},60000);
-fillWhen();setStatus();render();init();
+setInterval(()=>{
+  const d=iso(new Date());if(d!==lastDay){lastDay=d;selDay=null}
+  if(!sheet.open&&!document.getElementById("view").contains(document.activeElement))render();
+},60000);
+setStatus();render();init().then(()=>{if(wantsAdd)openAdd()});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
